@@ -9,8 +9,20 @@ import {
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const resolvedFirebaseApiKey =
+  (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim() ||
+  firebaseConfig.apiKey;
+
+export const isFirebaseApiKeyPlaceholder =
+  !resolvedFirebaseApiKey || resolvedFirebaseApiKey.startsWith('YOUR_');
+
+const resolvedFirebaseConfig = {
+  ...firebaseConfig,
+  apiKey: resolvedFirebaseApiKey,
+};
+
+const app = initializeApp(resolvedFirebaseConfig);
+export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -79,6 +91,11 @@ export async function testConnection(): Promise<void> {
 }
 
 export async function signInWithGoogleWorkspace(domainHint?: string): Promise<User> {
+  if (isFirebaseApiKeyPlaceholder) {
+    throw new Error(
+      'Firebase API key placeholder is active. Set VITE_FIREBASE_API_KEY in .env.local or replace YOUR_FIREBASE_API_KEY in firebase-applet-config.json.'
+    );
+  }
   const provider = new GoogleAuthProvider();
   const params: Record<string, string> = {
     prompt: 'select_account',
