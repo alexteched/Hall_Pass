@@ -1,0 +1,502 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Primitives ──────────────────────────────────────────────────────────
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^[^@]+@[^@]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified()
+        && request.auth.token.email.lower() == 'alexmachholz@gmail.com';
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function myEmailKey() {
+      return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function hasDirectoryAdminInvite() {
+      return isEmailVerified()
+        && exists(/databases/$(database)/documents/staffDirectory/$(myEmailKey()))
+        && get(/databases/$(database)/documents/staffDirectory/$(myEmailKey())).data.active == true
+        && get(/databases/$(database)/documents/staffDirectory/$(myEmailKey())).data.role == 'admin';
+    }
+
+    function hasDirectoryTeacherInvite() {
+      return isEmailVerified()
+        && exists(/databases/$(database)/documents/staffDirectory/$(myEmailKey()))
+        && get(/databases/$(database)/documents/staffDirectory/$(myEmailKey())).data.active == true
+        && get(/databases/$(database)/documents/staffDirectory/$(myEmailKey())).data.role == 'teacher';
+    }
+
+    function isAllowedDomain() {
+      return isEmailVerified() && (
+        isBootstrappedAdmin() ||
+        !exists(/databases/$(database)/documents/schoolConfig/main) ||
+        !get(/databases/$(database)/documents/schoolConfig/main).data.strictDomainEnforcement ||
+        get(/databases/$(database)/documents/schoolConfig/main).data.allowedDomain == '' ||
+        request.auth.token.email.lower().split('@')[1] == get(/databases/$(database)/documents/schoolConfig/main).data.allowedDomain.lower()
+      );
+    }
+
+    function isRegisteredStaff() {
+      return isEmailVerified()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAuthorizedStaff() {
+      return isEmailVerified()
+        && isAllowedDomain()
+        && (isAdmin() || isRegisteredStaff());
+    }
+
+    function isValidWing(wing) {
+      return wing in ['north-wing', 'south-wing', 'central-hall', 'health-suite', 'media-center', 'admin-wing'];
+    }
+
+    // ── Entity Validators ───────────────────────────────────────────────────
+    function isValidSchoolConfig(data) {
+      return data.keys().hasAll([
+          'schoolName', 'allowedDomain', 'strictDomainEnforcement',
+          'schoolHoursEnabled', 'schoolHoursStart', 'schoolHoursEnd',
+          'defaultRoomPassLimit', 'seeded', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schoolName', 'allowedDomain', 'strictDomainEnforcement',
+          'schoolHoursEnabled', 'schoolHoursStart', 'schoolHoursEnd',
+          'defaultRoomPassLimit', 'seeded', 'updatedAt'
+        ])
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 100
+        && data.allowedDomain is string && data.allowedDomain.size() <= 100
+        && data.allowedDomain.matches('^[a-zA-Z0-9.\\-]*$')
+        && data.strictDomainEnforcement is bool
+        && data.schoolHoursEnabled is bool
+        && data.schoolHoursStart is string && data.schoolHoursStart.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.schoolHoursEnd is string && data.schoolHoursEnd.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.defaultRoomPassLimit is int && data.defaultRoomPassLimit >= 1 && data.defaultRoomPassLimit <= 20
+        && data.seeded is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt'])
+        && isValidId(data.uid) && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.createdAt == request.time;
+    }
+
+    function isValidStaffDirectoryEntry(data) {
+      return data.keys().hasAll(['email', 'role', 'displayName', 'assignedRoom', 'assignedWing', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'role', 'displayName', 'assignedRoom', 'assignedWing', 'active', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['admin', 'teacher']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.assignedRoom is string && data.assignedRoom.size() <= 40
+        && data.assignedWing is string && data.assignedWing.size() <= 40
+        && data.active is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivateProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'assignedRoom', 'assignedWing', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'assignedRoom', 'assignedWing', 'photoUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['admin', 'teacher']
+        && data.assignedRoom is string && data.assignedRoom.size() <= 40
+        && data.assignedWing is string && data.assignedWing.size() <= 40
+        && (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFacultyPublicProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'assignedRoom', 'assignedWing', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'assignedRoom', 'assignedWing', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['admin', 'teacher']
+        && data.assignedRoom is string && data.assignedRoom.size() <= 40
+        && data.assignedWing is string && data.assignedWing.size() <= 40
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDestination(data) {
+      return data.keys().hasAll(['name', 'zone', 'defaultLimitMinutes', 'maxConcurrent', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'zone', 'defaultLimitMinutes', 'maxConcurrent', 'active', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && isValidWing(data.zone)
+        && data.defaultLimitMinutes is int && data.defaultLimitMinutes >= 1 && data.defaultLimitMinutes <= 120
+        && data.maxConcurrent is int && data.maxConcurrent >= 1 && data.maxConcurrent <= 50
+        && data.active is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidClassroom(data) {
+      return data.keys().hasAll(['name', 'roomNumber', 'wing', 'teacherUid', 'teacherName', 'maxConcurrentPasses', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'roomNumber', 'wing', 'teacherUid', 'teacherName', 'maxConcurrentPasses', 'active', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.roomNumber is string && data.roomNumber.size() >= 1 && data.roomNumber.size() <= 30
+        && isValidWing(data.wing)
+        && isValidId(data.teacherUid)
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100
+        && data.maxConcurrentPasses is int && data.maxConcurrentPasses >= 1 && data.maxConcurrentPasses <= 20
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['firstName', 'lastName', 'grade', 'classId', 'weeklyPassCount', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['firstName', 'lastName', 'grade', 'classId', 'weeklyPassCount', 'active', 'updatedAt'])
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 60
+        && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 20
+        && isValidId(data.classId)
+        && data.weeklyPassCount is int && data.weeklyPassCount >= 0 && data.weeklyPassCount <= 10000
+        && data.active is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHallPass(data) {
+      return data.keys().hasAll([
+          'studentId', 'studentName', 'classId', 'roomNumber', 'originWing',
+          'teacherUid', 'teacherName', 'destinationId', 'destinationName', 'destinationZone',
+          'status', 'issuedAt', 'durationMinutes', 'expiresAtMs', 'escalated', 'adminNote', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'studentName', 'classId', 'roomNumber', 'originWing',
+          'teacherUid', 'teacherName', 'destinationId', 'destinationName', 'destinationZone',
+          'status', 'issuedAt', 'durationMinutes', 'expiresAtMs', 'returnedAt',
+          'escalated', 'escalatedAt', 'adminNote', 'updatedAt'
+        ])
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && data.roomNumber is string && data.roomNumber.size() >= 1 && data.roomNumber.size() <= 30
+        && isValidWing(data.originWing)
+        && isValidId(data.teacherUid)
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 100
+        && isValidId(data.destinationId)
+        && data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 60
+        && isValidWing(data.destinationZone)
+        && data.status in ['active', 'returned', 'overtime_closed']
+        && data.issuedAt is timestamp
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 120
+        && data.expiresAtMs is number && data.expiresAtMs > 0
+        && data.escalated is bool
+        && data.adminNote is string && data.adminNote.size() <= 300
+        && data.updatedAt == request.time
+        && (!data.keys().hasAny(['returnedAt']) || data.returnedAt is timestamp)
+        && (!data.keys().hasAny(['escalatedAt']) || data.escalatedAt is timestamp);
+    }
+
+    function isValidWaitlistEntry(data) {
+      return data.keys().hasAll(['classId', 'studentId', 'studentName', 'destinationId', 'destinationName', 'requestedByUid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['classId', 'studentId', 'studentName', 'destinationId', 'destinationName', 'requestedByUid', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.classId)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.destinationId)
+        && data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 60
+        && isValidId(data.requestedByUid)
+        && data.status in ['waiting', 'promoted', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // ── Collection Rules ────────────────────────────────────────────────────
+
+    match /schoolConfig/{configId} {
+      allow get: if isEmailVerified() && isValidId(configId) && configId == 'main';
+      allow list: if false;
+      allow create: if isEmailVerified()
+        && isValidId(configId) && configId == 'main'
+        && isValidSchoolConfig(incoming())
+        && (isAdmin() || !exists(/databases/$(database)/documents/schoolConfig/main));
+      allow update: if isAdmin()
+        && isValidId(configId) && configId == 'main'
+        && isValidSchoolConfig(incoming());
+      allow delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isEmailVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && (
+          isAdmin() ||
+          (request.auth.uid == uid && (isBootstrappedAdmin() || hasDirectoryAdminInvite()))
+        );
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminRecord(incoming(), uid);
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /staffDirectory/{emailKey} {
+      allow get: if isEmailVerified() && isValidId(emailKey) && (isAdmin() || emailKey == myEmailKey());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(emailKey) && isValidStaffDirectoryEntry(incoming());
+      allow delete: if isAdmin() && isValidId(emailKey);
+    }
+
+    match /users/{uid} {
+      allow get: if isEmailVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isEmailVerified()
+        && isAllowedDomain()
+        && isValidId(uid)
+        && isValidUserPrivateProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == uid && (
+              (incoming().role == 'admin' && (isBootstrappedAdmin() || hasDirectoryAdminInvite())) ||
+              (incoming().role == 'teacher' && (!exists(/databases/$(database)/documents/staffDirectory/$(myEmailKey())) || hasDirectoryTeacherInvite() || hasDirectoryAdminInvite()))
+            )
+          )
+        );
+      allow update: if isEmailVerified()
+        && isAllowedDomain()
+        && isValidId(uid)
+        && isValidUserPrivateProfile(incoming(), uid)
+        && incoming().createdAt == existing().createdAt
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == uid
+            && incoming().role == existing().role
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'assignedRoom', 'assignedWing', 'photoUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /facultyPublic/{uid} {
+      allow get: if isAuthorizedStaff() && isValidId(uid);
+      allow list: if isAuthorizedStaff() && (isAdmin() || resource.data.role in ['admin', 'teacher']);
+      allow create: if isEmailVerified()
+        && isAllowedDomain()
+        && isValidId(uid)
+        && isValidFacultyPublicProfile(incoming(), uid)
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == uid && (
+              (incoming().role == 'admin' && (isBootstrappedAdmin() || hasDirectoryAdminInvite())) ||
+              (incoming().role == 'teacher')
+            )
+          )
+        );
+      allow update: if isEmailVerified()
+        && isAllowedDomain()
+        && isValidId(uid)
+        && isValidFacultyPublicProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'assignedRoom', 'assignedWing', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /destinations/{destId} {
+      allow get: if isAuthorizedStaff() && isValidId(destId);
+      allow list: if isAuthorizedStaff() && (isAdmin() || resource.data.active == true);
+      allow create, update: if isAdmin() && isValidId(destId) && isValidDestination(incoming());
+      allow delete: if isAdmin() && isValidId(destId);
+    }
+
+    match /classes/{classId} {
+      allow get: if isAuthorizedStaff() && isValidId(classId);
+      allow list: if isAuthorizedStaff() && (isAdmin() || resource.data.active == true || resource.data.teacherUid == request.auth.uid);
+      allow create: if isAuthorizedStaff()
+        && isValidId(classId)
+        && isValidClassroom(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || incoming().teacherUid == request.auth.uid);
+      allow update: if isAuthorizedStaff()
+        && isValidId(classId)
+        && isValidClassroom(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().teacherUid == request.auth.uid
+            && incoming().teacherUid == existing().teacherUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roomNumber', 'wing', 'maxConcurrentPasses', 'active', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(classId);
+    }
+
+    match /students/{studentId} {
+      allow get: if isAuthorizedStaff() && isValidId(studentId);
+      allow list: if isAuthorizedStaff() && (isAdmin() || resource.data.active == true);
+      allow create: if isAuthorizedStaff()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/classes/$(incoming().classId)).data.teacherUid == request.auth.uid
+        );
+      allow update: if isAuthorizedStaff()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && (
+          isAdmin() ||
+          (
+            // Teachers can update their own class roster OR increment weeklyPassCount when issuing a pass
+            (
+              get(/databases/$(database)/documents/classes/$(existing().classId)).data.teacherUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'grade', 'classId', 'weeklyPassCount', 'active', 'updatedAt'])
+            ) ||
+            (
+              incoming().classId == existing().classId
+              && incoming().firstName == existing().firstName
+              && incoming().lastName == existing().lastName
+              && incoming().grade == existing().grade
+              && incoming().active == existing().active
+              && incoming().weeklyPassCount == existing().weeklyPassCount + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly(['weeklyPassCount', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    match /passes/{passId} {
+      allow get: if isAuthorizedStaff() && isValidId(passId);
+      allow list: if isAuthorizedStaff() && (
+        isAdmin() ||
+        resource.data.status == 'active' ||
+        resource.data.teacherUid == request.auth.uid
+      );
+      allow create: if isAuthorizedStaff()
+        && isValidId(passId)
+        && isValidHallPass(incoming())
+        && incoming().issuedAt == request.time
+        && incoming().status == 'active'
+        && incoming().escalated == false
+        && incoming().adminNote == ''
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && exists(/databases/$(database)/documents/destinations/$(incoming().destinationId))
+        && (isAdmin() || incoming().teacherUid == request.auth.uid);
+      allow update: if isAuthorizedStaff()
+        && isValidId(passId)
+        && isValidHallPass(incoming())
+        && incoming().issuedAt == existing().issuedAt
+        && incoming().studentId == existing().studentId
+        && incoming().classId == existing().classId
+        && incoming().teacherUid == existing().teacherUid
+        && (
+          // Tier 1: Admin can extend, close, add notes, or resolve
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationMinutes', 'expiresAtMs', 'returnedAt', 'escalated', 'escalatedAt', 'adminNote', 'updatedAt'])
+          ) ||
+          // Tier 2: Active pass actions only (terminal state locking prevents editing returned/closed passes)
+          (
+            existing().status == 'active' && (
+              // Action: Return student to class
+              (
+                incoming().status == 'returned'
+                && incoming().returnedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnedAt', 'updatedAt'])
+              ) ||
+              // Action: Auto-flag overtime escalation
+              (
+                existing().escalated == false
+                && incoming().status == 'active'
+                && incoming().escalated == true
+                && incoming().escalatedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['escalated', 'escalatedAt', 'updatedAt'])
+              ) ||
+              // Action: Issuing teacher extends pass time
+              (
+                existing().teacherUid == request.auth.uid
+                && incoming().status == 'active'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['durationMinutes', 'expiresAtMs', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(passId);
+    }
+
+    match /waitlist/{entryId} {
+      allow get: if isAuthorizedStaff() && isValidId(entryId);
+      allow list: if isAuthorizedStaff() && (
+        isAdmin() ||
+        resource.data.status == 'waiting' ||
+        resource.data.requestedByUid == request.auth.uid
+      );
+      allow create: if isAuthorizedStaff()
+        && isValidId(entryId)
+        && isValidWaitlistEntry(incoming())
+        && incoming().createdAt == request.time
+        && incoming().status == 'waiting'
+        && incoming().requestedByUid == request.auth.uid
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && exists(/databases/$(database)/documents/destinations/$(incoming().destinationId));
+      allow update: if isAuthorizedStaff()
+        && isValidId(entryId)
+        && isValidWaitlistEntry(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().classId == existing().classId
+        && incoming().studentId == existing().studentId
+        && incoming().requestedByUid == existing().requestedByUid
+        && existing().status == 'waiting'
+        && incoming().status in ['promoted', 'cancelled']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (isAdmin() || existing().requestedByUid == request.auth.uid);
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+  }
+}

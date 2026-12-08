@@ -1,0 +1,6 @@
+{
+  "name": "IAS Cancún Hall Pass",
+  "description": "International American School of Cancún real-time hall pass management, live campus location tracking, and automated overtime alerts with Google Workspace SSO.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

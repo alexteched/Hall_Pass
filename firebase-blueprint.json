@@ -1,0 +1,211 @@
+{
+  "entities": {
+    "SchoolConfig": {
+      "title": "SchoolConfig",
+      "description": "Global school configuration including Google Workspace SSO domain policy and school hours.",
+      "type": "object",
+      "properties": {
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "allowedDomain": { "type": "string", "minLength": 0, "maxLength": 100, "pattern": "^[a-zA-Z0-9.\\-]*$" },
+        "strictDomainEnforcement": { "type": "boolean" },
+        "schoolHoursEnabled": { "type": "boolean" },
+        "schoolHoursStart": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "schoolHoursEnd": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "defaultRoomPassLimit": { "type": "integer" },
+        "seeded": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolName", "allowedDomain", "strictDomainEnforcement", "schoolHoursEnabled", "schoolHoursStart", "schoolHoursEnd", "defaultRoomPassLimit", "seeded", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative admin role record keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Admin-managed role assignment keyed by normalized email identifier.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "teacher"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assignedRoom": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "assignedWing": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "displayName", "assignedRoom", "assignedWing", "active", "updatedAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Authenticated staff member private profile containing PII such as email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "teacher"] },
+        "assignedRoom": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "assignedWing": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "assignedRoom", "assignedWing", "createdAt", "updatedAt"]
+    },
+    "FacultyPublicProfile": {
+      "title": "FacultyPublicProfile",
+      "description": "Non-PII staff summary visible to authenticated faculty for live campus coordination.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "teacher"] },
+        "assignedRoom": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "assignedWing": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "assignedRoom", "assignedWing", "updatedAt"]
+    },
+    "Destination": {
+      "title": "Destination",
+      "description": "Campus destination with zone mapping, custom time limit, and concurrent capacity.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "zone": { "type": "string", "enum": ["north-wing", "south-wing", "central-hall", "health-suite", "media-center", "admin-wing"] },
+        "defaultLimitMinutes": { "type": "integer" },
+        "maxConcurrent": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "zone", "defaultLimitMinutes", "maxConcurrent", "active", "updatedAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Teacher-managed classroom with concurrent pass cap and wing location.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "wing": { "type": "string", "enum": ["north-wing", "south-wing", "central-hall", "health-suite", "media-center", "admin-wing"] },
+        "teacherUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "maxConcurrentPasses": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "roomNumber", "wing", "teacherUid", "teacherName", "maxConcurrentPasses", "active", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student roster record assigned to a classroom.",
+      "type": "object",
+      "properties": {
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weeklyPassCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["firstName", "lastName", "grade", "classId", "weeklyPassCount", "active", "updatedAt"]
+    },
+    "HallPass": {
+      "title": "HallPass",
+      "description": "Real-time student hall pass tracking origin, destination zone, elapsed time, and escalation.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "originWing": { "type": "string", "enum": ["north-wing", "south-wing", "central-hall", "health-suite", "media-center", "admin-wing"] },
+        "teacherUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "destinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "destinationName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "destinationZone": { "type": "string", "enum": ["north-wing", "south-wing", "central-hall", "health-suite", "media-center", "admin-wing"] },
+        "status": { "type": "string", "enum": ["active", "returned", "overtime_closed"] },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "durationMinutes": { "type": "integer" },
+        "expiresAtMs": { "type": "number" },
+        "returnedAt": { "type": "string", "format": "date-time" },
+        "escalated": { "type": "boolean" },
+        "escalatedAt": { "type": "string", "format": "date-time" },
+        "adminNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "classId", "roomNumber", "originWing", "teacherUid", "teacherName", "destinationId", "destinationName", "destinationZone", "status", "issuedAt", "durationMinutes", "expiresAtMs", "escalated", "adminNote", "updatedAt"]
+    },
+    "WaitlistEntry": {
+      "title": "WaitlistEntry",
+      "description": "Ordered student waitlist entry when classroom or destination pass slots are full.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "destinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "destinationName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["waiting", "promoted", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classId", "studentId", "studentName", "destinationId", "destinationName", "requestedByUid", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/schoolConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SchoolConfig" },
+      "description": "Global school configuration (document ID 'main')."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authoritative admin UID registry."
+    },
+    "/staffDirectory/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Admin-assigned role directory keyed by normalized email."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private user profiles containing PII."
+    },
+    "/facultyPublic/{uid}": {
+      "schema": { "$ref": "#/entities/FacultyPublicProfile" },
+      "description": "Non-PII faculty metadata for campus coordination."
+    },
+    "/destinations/{destId}": {
+      "schema": { "$ref": "#/entities/Destination" },
+      "description": "Campus destinations and custom pass duration policies."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Classrooms and concurrent pass limits."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student rosters per class."
+    },
+    "/passes/{passId}": {
+      "schema": { "$ref": "#/entities/HallPass" },
+      "description": "Live and historical hall passes."
+    },
+    "/waitlist/{entryId}": {
+      "schema": { "$ref": "#/entities/WaitlistEntry" },
+      "description": "Waitlist entries when pass slots are full."
+    }
+  }
+}
